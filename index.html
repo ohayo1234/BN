@@ -1,0 +1,178 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Binance 实时极简看板</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        /* 自定义滚动条样式 */
+        ::-webkit-scrollbar { width: 8px; }
+        ::-webkit-scrollbar-track { background: #1a202c; }
+        ::-webkit-scrollbar-thumb { background: #4a5568; border-radius: 4px; }
+        .text-up { color: #0ecb81; }
+        .text-down { color: #f6465d; }
+        /* 为了防止页面闪烁，加载完成前隐藏主体 */
+        [x-cloak] { display: none !important; }
+    </style>
+    <script defer src="https://cdn.jsdelivr.net/npm/alpinejs@3.x.x/dist/cdn.min.js"></script>
+</head>
+<body class="bg-gray-900 text-gray-100 font-sans antialiased min-h-screen p-4" x-data="cryptoApp()">
+
+    <header class="max-w-6xl mx-auto mb-6 flex flex-col md:flex-row justify-between items-center gap-4">
+        <h1 class="text-2xl font-bold text-yellow-500 tracking-wider">BINANCE <span class="text-white text-lg font-normal">实时现货 (USDT)</span></h1>
+        
+        <input 
+            type="text" 
+            x-model="search" 
+            placeholder="搜索币种 (如 BTC)" 
+            class="bg-gray-800 border border-gray-700 text-white px-4 py-2 rounded focus:outline-none focus:border-yellow-500 w-full md:w-64 transition"
+        >
+    </header>
+
+    <main class="max-w-6xl mx-auto overflow-x-auto bg-gray-800 rounded-lg shadow-xl border border-gray-700">
+        <table class="w-full text-left border-collapse">
+            <thead>
+                <tr class="bg-gray-700 text-gray-400 text-sm uppercase">
+                    <th class="p-4 cursor-pointer hover:text-white" @click="sortBy = 'symbol'">币种</th>
+                    <th class="p-4 text-right cursor-pointer hover:text-white" @click="sortBy = 'price'">价格 (USDT)</th>
+                    <th class="p-4 text-right cursor-pointer hover:text-white" @click="sortBy = 'change'">24h 涨跌</th>
+                    <th class="p-4 text-center">快捷操作</th>
+                </tr>
+            </thead>
+            <tbody class="divide-y divide-gray-700">
+                <tr x-show="loading">
+                    <td colspan="4" class="p-8 text-center text-gray-500 animate-pulse">正在连接 Binance WebSocket...</td>
+                </tr>
+
+                <template x-for="coin in filteredCoins" :key="coin.s">
+                    <tr class="hover:bg-gray-750 transition duration-150 group">
+                        <td class="p-4 font-medium flex items-center gap-2">
+                            <button @click="toggleFav(coin.s)" class="focus:outline-none transition transform active:scale-95" title="加入/取消收藏">
+                                <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" :class="isFav(coin.s) ? 'text-yellow-400 fill-current' : 'text-gray-600 group-hover:text-gray-400'" viewBox="0 0 20 20" fill="currentColor">
+                                    <path d="M9.049 2.927c.3-.921 1.603-.921 1.902 0l1.07 3.292a1 1 0 00.95.69h3.462c.969 0 1.371 1.24.588 1.81l-2.8 2.034a1 1 0 00-.364 1.118l1.07 3.292c.3.921-.755 1.688-1.54 1.118l-2.8-2.034a1 1 0 00-1.175 0l-2.8 2.034c-.784.57-1.838-.197-1.539-1.118l1.07-3.292a1 1 0 00-.364-1.118L2.98 8.72c-.783-.57-.38-1.81.588-1.81h3.461a1 1 0 00.951-.69l1.07-3.292z" />
+                                </svg>
+                            </button>
+                            <span x-text="formatSymbol(coin.s)"></span>
+                        </td>
+
+                        <td class="p-4 text-right font-mono text-lg" :class="getPriceColor(coin.s, coin.c)">
+                            <span x-text="parseFloat(coin.c) < 1 ? parseFloat(coin.c).toFixed(6) : parseFloat(coin.c).toFixed(2)"></span>
+                        </td>
+
+                        <td class="p-4 text-right font-mono font-bold" :class="parseFloat(coin.P) >= 0 ? 'text-up' : 'text-down'">
+                            <span x-text="parseFloat(coin.P) > 0 ? '+' + coin.P + '%' : coin.P + '%'"></span>
+                        </td>
+
+                        <td class="p-4 text-center">
+                            <div class="flex justify-center gap-3 text-xs font-bold text-gray-400">
+                                <a :href="`https://www.binance.com/en/trade/${coin.s.replace('USDT', '_USDT')}?type=spot`" target="_blank" class="hover:text-yellow-500 transition">Binance</a>
+                                <span class="text-gray-700">|</span>
+                                <a :href="`https://www.tradingview.com/chart/?symbol=BINANCE:${coin.s}`" target="_blank" class="hover:text-blue-400 transition">TV</a>
+                                <span class="text-gray-700">|</span>
+                                <a :href="`https://x.com/search?q=%24${coin.s.replace('USDT','')}`" target="_blank" class="hover:text-white transition">X</a>
+                            </div>
+                        </td>
+                    </tr>
+                </template>
+            </tbody>
+        </table>
+        
+        <div x-show="!loading && filteredCoins.length === 0" class="p-8 text-center text-gray-500">
+            没有找到相关币种
+        </div>
+    </main>
+    
+    <footer class="text-center text-gray-600 text-sm mt-8 pb-4">
+        数据来源：Binance WebSocket Public Stream | 本地运行 | 无后端 | 纯静态
+    </footer>
+
+    <script>
+        function cryptoApp() {
+            return {
+                coins: {}, // 存储所有币种数据字典
+                ws: null,
+                search: '',
+                loading: true,
+                favorites: JSON.parse(localStorage.getItem('myFavCoins') || '[]'),
+                prevPrices: {}, // 记录上一次价格用于闪烁效果
+
+                init() {
+                    this.connectWebSocket();
+                },
+
+                connectWebSocket() {
+                    // 连接 Binance 全市场 Mini Ticker
+                    this.ws = new WebSocket('wss://stream.binance.com:9443/ws/!miniTicker@arr');
+
+                    this.ws.onmessage = (event) => {
+                        const data = JSON.parse(event.data);
+                        
+                        data.forEach(ticker => {
+                            // 只筛选 USDT 交易对
+                            if (ticker.s.endsWith('USDT')) {
+                                // 记录上一次价格
+                                if (this.coins[ticker.s]) {
+                                    this.prevPrices[ticker.s] = this.coins[ticker.s].c;
+                                }
+                                // 更新数据
+                                this.coins[ticker.s] = ticker;
+                            }
+                        });
+                        this.loading = false;
+                    };
+
+                    this.ws.onerror = () => { console.error('WS Error'); };
+                },
+
+                // 核心属性：过滤和排序后的列表
+                get filteredCoins() {
+                    const allCoins = Object.values(this.coins);
+                    
+                    // 1. 搜索过滤
+                    let result = allCoins.filter(c => 
+                        c.s.includes(this.search.toUpperCase())
+                    );
+
+                    // 2. 排序：收藏的置顶
+                    result.sort((a, b) => {
+                        const aFav = this.isFav(a.s);
+                        const bFav = this.isFav(b.s);
+                        
+                        if (aFav && !bFav) return -1;
+                        if (!aFav && bFav) return 1;
+                        return 0; // 默认不进行额外排序，保持列表相对稳定，防止跳动太快看不清
+                    });
+
+                    return result;
+                },
+
+                // 辅助功能
+                formatSymbol(symbol) {
+                    return symbol.replace('USDT', '');
+                },
+
+                // 收藏功能
+                isFav(symbol) {
+                    return this.favorites.includes(symbol);
+                },
+
+                toggleFav(symbol) {
+                    if (this.isFav(symbol)) {
+                        this.favorites = this.favorites.filter(s => s !== symbol);
+                    } else {
+                        this.favorites.push(symbol);
+                    }
+                    localStorage.setItem('myFavCoins', JSON.stringify(this.favorites));
+                },
+
+                // 价格颜色闪烁逻辑（简易版：直接返回颜色，不搞复杂动画以保证性能）
+                getPriceColor(symbol, currentPrice) {
+                    // 这里可以扩展更复杂的闪烁逻辑，目前保持白色/默认
+                    return 'text-gray-100'; 
+                }
+            }
+        }
+    </script>
+</body>
+</html>
